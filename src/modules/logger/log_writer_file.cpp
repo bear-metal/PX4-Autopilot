@@ -107,6 +107,9 @@ bool LogWriterFile::init_logfile_encryption(const LogType type)
 	// Get the minimum block size for which the encryption can be performed
 	_min_blocksize = _crypto.get_min_blocksize(_key_idx);
 
+	// A read that wraps ends at the end of the ring buffer, so that end must fall on a cipher block.
+	_buffers[(int)type].align_size(_min_blocksize);
+
 	// Generate a crypto key and store it to the keystore.
 
 	if (!_crypto.generate_key(_key_idx, false)) {

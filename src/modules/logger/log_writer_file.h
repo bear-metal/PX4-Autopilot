@@ -208,6 +208,11 @@ private:
 		size_t buffer_size() const { return _buffer_size; }
 		size_t count() const { return _count; }
 
+#if defined(PX4_CRYPTO)
+		// Call only on an empty buffer.
+		void align_size(size_t block_size) { _buffer_size -= _buffer_size % block_size; }
+#endif // PX4_CRYPTO
+
 		px4::atomic_bool _should_run{false}; // read without the lock in is_started()
 		px4::atomic_bool _had_write_error{false};
 	private:
