@@ -63,7 +63,9 @@ namespace
 constexpr uint8_t kKeyIdx = 2;           // SDLOG_KEY default
 constexpr uint8_t kExchangeKeyIdx = 1;   // SDLOG_EXCH_KEY default, PUBLIC_KEY1 = rsa2048.pub
 constexpr size_t kWriterBufferSize = 16384;
+constexpr size_t kSmallWriterBufferSize = 1024;  // logger start -b 1: the writer uses its minimum, 4096 + 300
 constexpr size_t kFirstChunk = 4096;     // LogWriterFile::_min_write_chunk, a multiple of the cipher block
+constexpr size_t kCipherBlockSize = 64;  // XChaCha20
 constexpr size_t kSymmetricKeySize = 32;
 constexpr size_t kWrappedKeySize = 256;  // RSA2048
 constexpr size_t kNonceSize = 24;        // XChaCha20
@@ -104,6 +106,8 @@ bool pump_until(LogWriterFile &writer, Predicate done)
 class LogWriterFileCryptoTest : public ::testing::Test
 {
 protected:
+	explicit LogWriterFileCryptoTest(size_t buffer_size = kWriterBufferSize) : _writer{buffer_size} {}
+
 	static void SetUpTestSuite() { PX4Crypto::px4_crypto_init(); }
 
 	void TearDown() override
@@ -193,7 +197,7 @@ protected:
 		EXPECT_EQ(decrypted, payload);
 	}
 
-	LogWriterFile _writer{kWriterBufferSize};
+	LogWriterFile _writer;
 	bool _running{false};
 	std::string _path;
 };
@@ -238,6 +242,33 @@ TEST_F(LogWriterFileCryptoTest, StopWritesTailThatWraps)
 	ASSERT_EQ(fill_count, 0u);
 
 	ASSERT_NO_FATAL_FAILURE(write(payload, kHead, payload.size()));
+	stop();
+
+	check_log(payload);
+}
+
+class LogWriterFileCryptoSmallBufferTest : public LogWriterFileCryptoTest
+{
+protected:
+	LogWriterFileCryptoSmallBufferTest() : LogWriterFileCryptoTest(kSmallWriterBufferSize) {}
+};
+
+// The minimum ring buffer is not a multiple of the cipher block. A chunk written while the log runs goes over its end.
+TEST_F(LogWriterFileCryptoSmallBufferTest, WritesChunkThatWraps)
+{
+	constexpr size_t kTail = 213;
+
+	ASSERT_NO_FATAL_FAILURE(start("log_writer_file_crypto_small_wrap"));
+	const size_t buffer_size = _writer.get_buffer_size(LogType::Full);
+	ASSERT_LT(buffer_size, 2 * kFirstChunk);
+
+	// Fills the ring: after the part up to its end, kFirstChunk bytes remain, enough for the running writer.
+	const size_t chunk = buffer_size / kCipherBlockSize * kCipherBlockSize;
+	const std::vector<uint8_t> payload = pattern(kFirstChunk + chunk + kTail);
+
+	ASSERT_NO_FATAL_FAILURE(write_and_drain(payload, 0, kFirstChunk));
+	ASSERT_NO_FATAL_FAILURE(write_and_drain(payload, kFirstChunk, kFirstChunk + chunk));
+	ASSERT_NO_FATAL_FAILURE(write(payload, kFirstChunk + chunk, payload.size()));
 	stop();
 
 	check_log(payload);
